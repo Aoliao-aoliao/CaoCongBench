@@ -1,9 +1,19 @@
 #!/bin/bash
+# ==============================================================================
+# Project:   NetQuality (https://github.com/xykt/NetQuality)
+# Copyright: (C) 2024-2026 xykt (https://github.com/xykt)
+# License:   XYKT Network Copyleft and Sponsorship Preservation License v1.0
+#            (XYCS-1.0) - See LICENSE file in the project root for full terms.
+# MANDATORY NOTICE:
+# Any redistribution or derivative work MUST remain licensed under XYCS-1.0,
+# strictly preserve all latest sponsor ANSI displays (content, styling, timing,
+# and dimensions) verbatim, and display the Original Project URL in all reports.
+# ==============================================================================
 script_version="v1.0.0"
 check_bash(){
-current_bash_version=$(bash --version|head -n 1|awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?/) print $i}')
-major_version=$(echo "$current_bash_version"|cut -d'.' -f1)
-minor_version=$(echo "$current_bash_version"|cut -d'.' -f2)
+local current_bash_version=$(bash --version|head -n 1|awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?/) print $i}')
+local major_version=$(echo "$current_bash_version"|cut -d'.' -f1)
+local minor_version=$(echo "$current_bash_version"|cut -d'.' -f2)
 if [ "$major_version" -lt 4 ]||{ [ "$major_version" -eq 4 ]&&[ "$minor_version" -lt 3 ];};then
 echo "ERROR: Bash version is $current_bash_version lower than 4.3!"
 echo "Tips: Run the following script to automatically upgrade Bash."
@@ -43,7 +53,6 @@ declare fullIP=0
 declare YY="cn"
 declare is_dep=1
 declare is_nexttrace=1
-declare is_speedtest=1
 declare -A bgp
 declare -A getbgp
 declare -A getnat
@@ -75,6 +84,11 @@ declare -A spv
 declare -A sid
 declare -A sout
 declare -A sresu
+declare -A wsite
+declare -A wdm
+declare -A wavg
+declare -A wloss
+declare -A wresu
 declare -A rww
 declare -A rcn
 declare -A routww
@@ -109,6 +123,7 @@ declare -A sdelay
 declare -A sroute
 declare -A siperf
 declare -A sspeedtest
+declare -A swebdelay
 declare -A stail
 declare ibar=0
 declare bar_pid
@@ -135,6 +150,7 @@ declare mode_output=0
 declare mode_privacy=0
 declare ping_test_count=10
 declare pingww_test_count=12
+declare webdelay_test_count=20
 declare usesudo="sudo"
 declare netdata
 shelp_lines=(
@@ -159,7 +175,7 @@ shelp_lines=(
 "            -M                             Run with Interactive Interface             交互界面方式运行"
 "            -P                             Ping mode                                  三网延迟模式"
 "            -R [Province]                  Route mode [Specify Province]              三网完整路由模式[可选指定省份]"
-"            -S 1234567                     Skip sections by number                    跳过相应章节")
+"            -S 12345678                    Skip sections by number                    跳过相应章节")
 shelp=$(printf "%s\n" "${shelp_lines[@]}")
 set_language(){
 case "$YY" in
@@ -194,6 +210,8 @@ sinfo[iperf]="Checking Global Transfer of "
 sinfo[liperf]=28
 sinfo[delayww]="Checking Global TCP Delay"
 sinfo[ldelayww]=25
+sinfo[webdelay]="Checking Popular Sites TCP Delay"
+sinfo[lwebdelay]=32
 shead[title]="NET QUALITY CHECK REPORT: "
 shead[ver]="Version: $script_version"
 shead[bash]="bash <(curl -sL https://run.jhyt1.com)"
@@ -204,6 +222,7 @@ shead[ltitle]=26
 shead[ptime]=$(printf '%11s' '')
 sbgp[title]="1. BGP Information (${Font_I}BGP.TOOLS & HE.NET$Font_Suffix)"
 sbgp[ipinfo]="Reg Info:           "
+sbgp[prefix]="IP Prefix:          "
 sbgp[country]="Region:             "
 sbgp[address]="Address:            "
 sbgp[geofeed]="GeoFeed:            "
@@ -243,7 +262,7 @@ sconn[upstreams]="Upstreams Counts: "
 sconn[peers]="Peers Counts: "
 sdelay[title]="4. China Mainland TCP Delay (${Font_I}CT|CU|CM Step=80ms$Font_Suffix)      "
 sdelay[pingmode]="$(printf '%8s'|tr ' ' '*')China Telecom$(printf '%13s'|tr ' ' '*')China Unicom$(printf '%14s'|tr ' ' '*')China Mobile$(printf '%8s'|tr ' ' '*')"
-sroute[title]="5. Route to China Mainland (NextTrace API)"
+sroute[title]="5. Route to China Mainland (${Font_I}NextTrace API$Font_Suffix)"
 sroute[ct]="CTel"
 sroute[cu]="CUni"
 sroute[cm]="CMob"
@@ -252,10 +271,11 @@ sroute[sh]="SH "
 sroute[gz]="GZ "
 sroute[tcp]="TCP:  "
 sroute[udp]="UDP:  "
-sspeedtest[title]="6. CN NetSpeed $Font_I${Font_U}Send$Font_Suffix ${Font_I}Delay ${Font_U}Receive$Font_Suffix ${Font_I}Delay$Font_Suffix||Unit: ${Font_U}Mbps$Font_Suffix$Font_I ms  ${Font_U}Send$Font_Suffix ${Font_I}Delay ${Font_U}Receive$Font_Suffix ${Font_I}Delay$Font_Suffix"
+sspeedtest[title]="6. CN Speed   $Font_I${Font_U}Snd$Font_Suffix ${Font_I}Delay ${Font_U}Recv$Font_Suffix ${Font_I}Delay Retr$Font_Suffix||Unit ${Font_U}Mbps$Font_Suffix$Font_I ms  ${Font_U}Snd$Font_Suffix ${Font_I}Delay ${Font_U}Recv$Font_Suffix ${Font_I}Delay Retr$Font_Suffix"
 siperf[title]="7. Global Network   $Font_I${Font_U}Send$Font_Suffix ${Font_I}Retr ${Font_U}Recv$Font_Suffix ${Font_I}Retr$Font_Suffix||Unit: ms ${Font_U}Mbps$Font_Suffix$Font_I Delay ${Font_U}Send$Font_Suffix ${Font_I}Retr ${Font_U}Recv$Font_Suffix ${Font_I}Retr$Font_Suffix"
 siperf[send]=" Send"
 siperf[recv]=" Receive"
+swebdelay[title]="8. Site Delay    ${Font_I}ms$Font_Suffix||Stream  ${Font_I}Delay Loss$Font_Suffix||SNS/AI  ${Font_I}Delay Loss$Font_Suffix||CDN/DL   ${Font_I}Delay Loss$Font_Suffix"
 stail[stoday]="Network Checks Today: "
 stail[stotal]="; Total: "
 stail[thanks]=". Thanks for running xy scripts!"
@@ -286,12 +306,14 @@ sinfo[route]="正在检测大陆三网回程线路"
 sinfo[lroute]=24
 sinfo[moderoute]="正在检测TCP回程详细路由"
 sinfo[lmoderoute]=23
-sinfo[speedtest]="正在检测三网Speedtest之"
-sinfo[lspeedtest]=23
+sinfo[speedtest]="正在检测大陆三网测速之"
+sinfo[lspeedtest]=22
 sinfo[iperf]="正在检测国际互连："
 sinfo[liperf]=18
 sinfo[delayww]="正在检测国际互连TCP大包延迟"
 sinfo[ldelayww]=27
+sinfo[webdelay]="正在检测主流网站TCP延迟"
+sinfo[lwebdelay]=23
 shead[title]="网络质量体检报告："
 shead[ver]="脚本版本：$script_version"
 shead[bash]="bash <(curl -sL https://run.jhyt1.com)"
@@ -302,6 +324,7 @@ shead[ltitle]=18
 shead[ptime]=$(printf '%12s' '')
 sbgp[title]="一、BGP信息（${Font_I}BGP.TOOLS & HE.NET$Font_Suffix）"
 sbgp[ipinfo]="注册信息：          "
+sbgp[prefix]="网段信息：          "
 sbgp[country]="地区：              "
 sbgp[address]="地址：              "
 sbgp[geofeed]="地理数据供给：      "
@@ -350,10 +373,11 @@ sroute[sh]="上海"
 sroute[gz]="广州"
 sroute[tcp]="TCP："
 sroute[udp]="UDP："
-sspeedtest[title]="六、国内测速   $Font_I$Font_U发送$Font_Suffix  $Font_I延迟    $Font_U接收$Font_Suffix  $Font_I延迟$Font_Suffix||单位：${Font_U}Mbps$Font_Suffix$Font_I ms  $Font_U发送$Font_Suffix  $Font_I延迟    $Font_U接收$Font_Suffix  $Font_I延迟$Font_Suffix"
+sspeedtest[title]="六、国内测速  $Font_I$Font_U回程$Font_Suffix $Font_I延迟  $Font_U去程$Font_Suffix $Font_I延迟 重传$Font_Suffix||单位：${Font_U}Mbps$Font_Suffix$Font_I ms $Font_U回程$Font_Suffix $Font_I延迟  $Font_U去程$Font_Suffix $Font_I延迟 重传$Font_Suffix"
 siperf[title]="七、国际互连   $Font_I延迟 $Font_U发送$Font_Suffix $Font_I重传 $Font_U接收$Font_Suffix $Font_I重传$Font_Suffix||单位：ms ${Font_U}Mbps$Font_Suffix$Font_I  延迟 $Font_U发送$Font_Suffix $Font_I重传 $Font_U接收$Font_Suffix $Font_I重传$Font_Suffix"
 siperf[send]="之发送"
 siperf[recv]="之接收"
+swebdelay[title]="八、主流网站延迟 ${Font_I}ms$Font_Suffix||流媒体   $Font_I延迟 丢包$Font_Suffix||社交/AI  $Font_I延迟 丢包$Font_Suffix||内容分发  $Font_I延迟 丢包$Font_Suffix"
 stail[stoday]="今日网络检测量："
 stail[stotal]="；总检测量："
 stail[thanks]="。感谢使用xy系列脚本！"
@@ -387,28 +411,23 @@ kill "$bar_pid" 2>/dev/null&&echo -ne "\r"
 install_dependencies(){
 local is_dep=1
 local is_nexttrace=1
-local is_speedtest=1
 local is_stun=1
 if [ "$(uname)" == "Darwin" ]||[ $(id -u) -eq 0 ];then
 usesudo=""
 fi
-if ! jq --version >/dev/null 2>&1||! curl --version >/dev/null 2>&1||! command -v convert >/dev/null 2>&1||! command -v mtr >/dev/null 2>&1||! command -v iperf3 >/dev/null 2>&1||(! command -v stun >/dev/null 2>&1&&command -v apt >/dev/null 2>&1)||(! command -v free >/dev/null 2>&1&&[[ "$(uname)" != "Darwin" ]]);then
+if ! jq --version >/dev/null 2>&1||! curl --version >/dev/null 2>&1||! command -v convert >/dev/null 2>&1||! command -v mtr >/dev/null 2>&1||! command -v iperf3 >/dev/null 2>&1||(! command -v stun >/dev/null 2>&1&&command -v apt >/dev/null 2>&1)||(! command -v ss >/dev/null 2>&1&&[[ "$(uname)" != "Darwin" ]])||(! command -v free >/dev/null 2>&1&&[[ "$(uname)" != "Darwin" ]]);then
 is_dep=0
 fi
 if ! command -v nexttrace >/dev/null 2>&1;then
 is_nexttrace=0
 fi
-if ! command -v speedtest >/dev/null 2>&1;then
-is_speedtest=0
-fi
 if ! command -v stun >/dev/null 2>&1&&(command -v apk >/dev/null 2>&1||command -v dnf >/dev/null 2>&1||command -v yum >/dev/null 2>&1||command -v zypper >/dev/null 2>&1||command -v xbps-install >/dev/null 2>&1||command -v pacman >/dev/null 2>&1);then
 is_stun=0
 fi
-if [[ $is_dep -eq 0 || $is_nexttrace -eq 0 || $is_speedtest -eq 0 ]];then
+if [[ $is_dep -eq 0 || $is_nexttrace -eq 0 ]];then
 echo -e "Lacking necessary dependencies."
-[[ $is_dep -eq 0 ]]&&echo -e "Packages $Font_I${Font_Cyan}jq curl imagemagick mtr iperf3 stun bc$Font_Suffix will be installed using package manager$Font_Suffix."
+[[ $is_dep -eq 0 ]]&&echo -e "Packages $Font_I${Font_Cyan}jq curl imagemagick mtr iperf3 stun bc iproute2$Font_Suffix will be installed using package manager$Font_Suffix."
 [[ $is_nexttrace -eq 0 ]]&&echo -e "Application $Font_I${Font_Cyan}nexttrace$Font_Suffix will be installed via $Font_Green${Font_I}curl nxtrace.org/nt |bash$Font_Suffix by ${Font_U}https://www.nxtrace.org/$Font_Suffix official."
-[[ $is_speedtest -eq 0 ]]&&echo -e "Application $Font_I${Font_Cyan}speedtest$Font_Suffix will be installed using ${Font_B}Speedtest.net$Font_Suffix official installation method ${Font_U}https://www.speedtest.net/apps/cli$Font_Suffix."
 if [[ $mode_yes -eq 0 ]];then
 prompt=$(printf "Continue? (${Font_Green}y$Font_Suffix/${Font_Red}n$Font_Suffix): ")
 read -p "$prompt" choice
@@ -470,9 +489,6 @@ fi
 if [[ $is_nexttrace -eq 0 ]];then
 curl -s nxtrace.org/nt|bash
 fi
-if [[ $is_speedtest -eq 0 ]];then
-install_speedtest
-fi
 if [[ $is_stun -eq 0 ]];then
 install_stun
 fi
@@ -483,18 +499,18 @@ local package_manager=$1
 local install_command=$2
 case $package_manager in
 apt)$usesudo apt update
-$usesudo $install_command jq curl imagemagick mtr-tiny iperf3 stun bc procps
+$usesudo $install_command jq curl imagemagick mtr-tiny iperf3 stun bc procps iproute2
 ;;
 dnf)$usesudo $install_command epel-release
 $usesudo $package_manager makecache
-$usesudo $install_command jq curl ImageMagick mtr iperf3 bc procps-ng libstdc++
+$usesudo $install_command jq curl ImageMagick mtr iperf3 bc procps-ng libstdc++ iproute
 ;;
 yum)$usesudo $install_command epel-release
 $usesudo $package_manager makecache
-$usesudo $install_command jq curl ImageMagick mtr iperf3 bc procps-ng libstdc++
+$usesudo $install_command jq curl ImageMagick mtr iperf3 bc procps-ng libstdc++ iproute
 ;;
 pacman)$usesudo pacman -Sy
-$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps-ng
+$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps-ng iproute2
 if command -v paru >/dev/null 2>&1;then
 paru -S --noconfirm gcompat
 elif command -v yay >/dev/null 2>&1;then
@@ -502,48 +518,20 @@ yay -S --noconfirm gcompat
 fi
 ;;
 apk)$usesudo apk update
-$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps gcompat libstdc++
+$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps gcompat libstdc++ iproute2
 ;;
 pkg)$usesudo $package_manager update
-$usesudo $package_manager $install_command jq curl imagemagick mtr iperf3 bc procps libstdcxx
+$usesudo $package_manager $install_command jq curl imagemagick mtr iperf3 bc procps libstdcxx iproute2
 ;;
 brew)eval "$(/opt/homebrew/bin/brew shellenv)"
 $install_command jq curl imagemagick mtr iperf3 bc
 ;;
 zypper)$usesudo zypper refresh
-$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps libstdc++6
+$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps libstdc++6 iproute2
 ;;
 xbps)$usesudo xbps-install -Sy
-$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps-ng gcompat libstdc++
+$usesudo $install_command jq curl imagemagick mtr iperf3 bc procps-ng gcompat libstdc++ iproute2
 esac
-}
-install_speedtest(){
-if [ "$(uname)" == "Darwin" ];then
-brew tap teamookla/speedtest
-brew update
-brew install speedtest --force
-elif [ "$(uname)" == "FreeBSD" ];then
-$usesudo pkg update&&sudo pkg install -g libidn2 ca_root_nss
-freebsd_version=$(freebsd-version|cut -d '-' -f 1)
-case $freebsd_version in
-12.*)$usesudo pkg add "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-freebsd12-x86_64.pkg"
-;;
-13.*)$usesudo pkg add "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-freebsd13-x86_64.pkg"
-;;
-*)return 1
-esac
-else
-local sys_type=""
-local sysarch="$(uname -m)"
-case "$sysarch" in
-"x86_64"|"x86"|"amd64"|"x64")sys_type="x86_64";;
-"i386"|"i686")sys_type="i386";;
-"aarch64"|"armv7l"|"armv8"|"armv8l")sys_type="aarch64";;
-*)return 1
-esac
-$usesudo curl -sL -o /usr/bin/speedtest "${rawgithub}main/ref/speedtest/speedtest-$sys_type"
-$usesudo chmod +x /usr/bin/speedtest
-fi
 }
 install_stun(){
 local arch
@@ -691,6 +679,60 @@ else
 IPhide=""
 fi
 }
+format_prefix_cidr(){
+local cidr="${1%%,*}"
+cidr="${cidr//[[:space:]]/}"
+[[ -z $cidr || $cidr == "null" ]]&&echo ""&&return
+if [[ $fullIP -eq 1 ]];then
+echo "$cidr"
+return
+fi
+if [[ $cidr == */* ]];then
+local net="${cidr%%/*}"
+local plen="${cidr##*/}"
+if [[ $plen =~ ^[0-9]+$ ]];then
+if [[ $net =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]];then
+local o1="${BASH_REMATCH[1]}"
+local o2="${BASH_REMATCH[2]}"
+if ((plen<=16));then
+echo "$cidr"
+elif ((plen<=24));then
+echo "$o1.$o2.*.0/$plen"
+else
+echo "$o1.$o2.*.*/$plen"
+fi
+return
+elif [[ $net == *:* ]];then
+if ((plen<=48));then
+echo "$cidr"
+else
+local net_lower="${net,,}"
+local left_part right_part z zeros
+local -a left_arr=() right_arr=() full_arr=()
+if [[ $net_lower == *"::"* ]];then
+left_part="${net_lower%%::*}"
+right_part="${net_lower#*::}"
+[[ -n $left_part ]]&&IFS=':' read -r -a left_arr <<<"$left_part"
+[[ -n $right_part ]]&&IFS=':' read -r -a right_arr <<<"$right_part"
+zeros=$((8-${#left_arr[@]}-${#right_arr[@]}))
+for z in "${left_arr[@]}";do full_arr+=("$z");done
+for ((z=0; z<zeros; z++));do full_arr+=("0");done
+for z in "${right_arr[@]}";do full_arr+=("$z");done
+else
+IFS=':' read -r -a full_arr <<<"$net_lower"
+fi
+if [[ ${#full_arr[@]} -ge 3 && ${full_arr[0]} =~ ^[0-9a-f]{1,4}$ && ${full_arr[1]} =~ ^[0-9a-f]{1,4}$ && ${full_arr[2]} =~ ^[0-9a-f]{1,4}$ ]];then
+printf '%x:%x:%x:*::/%d\n' "$((16#${full_arr[0]}))" "$((16#${full_arr[1]}))" "$((16#${full_arr[2]}))" "$plen"
+else
+echo "$cidr"
+fi
+fi
+return
+fi
+fi
+fi
+echo "$cidr"
+}
 calculate_display_width(){
 local string="$1"
 local length=0
@@ -783,7 +825,104 @@ local RESPONSE=$2
 local src_path=$(echo "$RESPONSE"|sed -n 's|.*src="\(/pathimg/[^"]*\)".*|\1|p')
 local uuid=$(generate_uuidv4)
 local extra_string="&loggedin"
-local svg_content=$(curl $CurlARG -$1 --user-agent "$UA_Browser" --max-time 10 -Ls "https://bgp.tools$src_path?$uuid$extra_string")
+local svg_content=""
+if [[ -n $src_path ]];then
+svg_content=$(curl $CurlARG -$1 --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://bgp.tools$src_path?$uuid$extra_string")
+fi
+if [[ -z $src_path || $svg_content != *"<svg"* || $svg_content != *'class="node"'* || $svg_content != *'font-weight="bold"'* || $svg_content == *"Not_Visible"* ]];then
+svg_content=""
+local -a fallback_prefixes=()
+local -A seen_fp=()
+local raw_prefix=""
+if [[ -n ${bgp[prefix]} ]];then
+raw_prefix="${bgp[prefix]%%,*}"
+raw_prefix="${raw_prefix//[[:space:]]/}"
+raw_prefix="${raw_prefix,,}"
+if [[ $raw_prefix == */* ]];then
+fallback_prefixes+=("$raw_prefix")
+seen_fp["$raw_prefix"]=1
+fi
+elif [[ -n ${bgp[ip0]} && -n ${bgp[prefixnum]} ]];then
+raw_prefix="${bgp[ip0],,}/${bgp[prefixnum]}"
+fallback_prefixes+=("$raw_prefix")
+seen_fp["$raw_prefix"]=1
+elif [[ -n $cidr && $cidr == */* ]];then
+raw_prefix="${cidr,,}"
+fallback_prefixes+=("$raw_prefix")
+seen_fp["$raw_prefix"]=1
+fi
+local scan_ip="${IP:-${raw_prefix%%/*}}"
+local plen keep mask cand
+if [[ $1 -eq 4 && $scan_ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]];then
+local o1=$((10#${BASH_REMATCH[1]}))
+local o2=$((10#${BASH_REMATCH[2]}))
+local o3=$((10#${BASH_REMATCH[3]}))
+local c_masked
+for ((plen=24; plen>=16; plen--));do
+keep=$((plen-16))
+mask=$(((255<<(8-keep))&255))
+c_masked=$((o3&mask))
+cand="$o1.$o2.$c_masked.0/$plen"
+if [[ -z ${seen_fp[$cand]} ]];then
+fallback_prefixes+=("$cand")
+seen_fp["$cand"]=1
+fi
+done
+elif [[ $1 -eq 6 && -n $scan_ip ]];then
+local ip6_lower="${scan_ip,,}"
+local left_part right_part z zeros
+local -a left_arr=() right_arr=() full_arr=()
+if [[ $ip6_lower == *"::"* ]];then
+left_part="${ip6_lower%%::*}"
+right_part="${ip6_lower#*::}"
+[[ -n $left_part ]]&&IFS=':' read -r -a left_arr <<<"$left_part"
+[[ -n $right_part ]]&&IFS=':' read -r -a right_arr <<<"$right_part"
+zeros=$((8-${#left_arr[@]}-${#right_arr[@]}))
+for z in "${left_arr[@]}";do full_arr+=("$z");done
+for ((z=0; z<zeros; z++));do full_arr+=("0");done
+for z in "${right_arr[@]}";do full_arr+=("$z");done
+else
+IFS=':' read -r -a full_arr <<<"$ip6_lower"
+fi
+if [[ ${#full_arr[@]} -ge 3 && ${full_arr[0]} =~ ^[0-9a-f]{1,4}$ && ${full_arr[1]} =~ ^[0-9a-f]{1,4}$ && ${full_arr[2]} =~ ^[0-9a-f]{1,4}$ ]];then
+local h0=$((16#${full_arr[0]}))
+local h1=$((16#${full_arr[1]}))
+local h2=$((16#${full_arr[2]}))
+local h2_masked
+for ((plen=48; plen>=32; plen--));do
+keep=$((plen-32))
+mask=$(((65535<<(16-keep))&65535))
+h2_masked=$((h2&mask))
+if ((h2_masked!=0));then
+cand=$(printf '%x:%x:%x::/%d' "$h0" "$h1" "$h2_masked" "$plen")
+elif ((h1!=0));then
+cand=$(printf '%x:%x::/%d' "$h0" "$h1" "$plen")
+else
+cand=$(printf '%x::/%d' "$h0" "$plen")
+fi
+if [[ -z ${seen_fp[$cand]} ]];then
+fallback_prefixes+=("$cand")
+seen_fp["$cand"]=1
+fi
+done
+fi
+fi
+local fp rt_prefix try_svg
+local req_sent=0
+[[ -n $src_path ]]&&req_sent=1
+for fp in "${fallback_prefixes[@]}";do
+if ((req_sent>0));then
+sleep 0.5 2>/dev/null||sleep 1
+fi
+req_sent=1
+rt_prefix="${fp/\//_}"
+try_svg=$(curl $CurlARG -$1 --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://bgp.tools/pathimg/rt-$rt_prefix?$uuid$extra_string")
+if [[ $try_svg == *"<svg"* && $try_svg == *'class="node"'* && $try_svg == *'font-weight="bold"'* && $try_svg != *"Not_Visible"* ]];then
+svg_content="$try_svg"
+break
+fi
+done
+fi
 local as_cards=()
 local arrows=()
 local inside_as_card=0
@@ -861,7 +1000,7 @@ done
 done
 }
 calc_ix(){
-local RESULT=$(curl $CurlARG -$1 --user-agent "$UA_Browser" --max-time 10 -Ls "https://bgp.tools/ixp-rs-route/${bgp[prefix]}")
+local RESULT=$(curl $CurlARG -$1 --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://bgp.tools/ixp-rs-route/${bgp[prefix]}")
 local ROWS=$(echo "$RESULT"|sed -n '/<table id="upstreamTable"/,/<\/table>/p'|grep "<tr>"|wc -l)
 conn[ix]=$((ROWS-1))
 }
@@ -875,6 +1014,64 @@ conn[upstreams]=$((ROWS-1))
 fi
 ROWS=$(echo "$RESULT"|sed -n '/<table id="peersTable"/,/<\/table>/p'|grep "<tr>"|wc -l)
 conn[peers]=$((ROWS-1))
+}
+calc_conn_fallback(){
+if [[ -z ${conn[upstreams]} || ${conn[upstreams]} -eq -1 ]];then
+local up_cnt=0
+local id
+for id in "${!cupstream[@]}";do
+if [[ ${cupstream[$id]} == "true" ]];then
+up_cnt=$((up_cnt+1))
+fi
+done
+if ((up_cnt>0));then
+conn[upstreams]=$up_cnt
+fi
+fi
+if [[ -n ${conn[ix]} && ${conn[ix]} -ge 0 && -n ${conn[upstreams]} && ${conn[upstreams]} -ne -1 && -n ${conn[peers]} && ${conn[peers]} -ge 0 ]];then
+return
+fi
+local asn_num=""
+if [[ -n ${bgp[asn]} ]];then
+asn_num="${bgp[asn]%%,*}"
+asn_num=$(echo "$asn_num"|sed -E 's/^[[:space:]]*[Aa][Ss]//; s/[^0-9].*$//; s/^0+//')
+fi
+if [[ ! $asn_num =~ ^[1-9][0-9]*$ ]];then
+asn_num=""
+local tid
+for tid in "${!ctarget[@]}";do
+if [[ ${ctarget[$tid]} == "true" && ${casn[$tid]} =~ ^[1-9][0-9]*$ ]];then
+asn_num="${casn[$tid]}"
+break
+fi
+done
+fi
+[[ ! $asn_num =~ ^[1-9][0-9]*$ ]]&&return
+local curl_ip_opt=""
+[[ $1 -eq 4 ]]&&curl_ip_opt="-4"
+if [[ -z ${conn[upstreams]} || ${conn[upstreams]} -eq -1 || -z ${conn[peers]} || ${conn[peers]} -lt 0 ]];then
+local caida_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://api.asrank.caida.org/v2/restful/asns/$asn_num")
+if [[ -z ${conn[upstreams]} || ${conn[upstreams]} -eq -1 ]];then
+local up_val=$(echo "$caida_resp"|jq -r '.data.asn.asnDegree.provider' 2>/dev/null)
+if [[ $up_val =~ ^[0-9]+$ ]];then
+conn[upstreams]="$up_val"
+fi
+fi
+if [[ -z ${conn[peers]} || ${conn[peers]} -lt 0 ]];then
+local peer_val=$(echo "$caida_resp"|jq -r '.data.asn.asnDegree.peer' 2>/dev/null)
+if [[ $peer_val =~ ^[0-9]+$ ]];then
+conn[peers]="$peer_val"
+fi
+fi
+fi
+if [[ -z ${conn[ix]} || ${conn[ix]} -lt 0 ]];then
+local pdb_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://www.peeringdb.com/api/net?asn=$asn_num")
+local ix_val=$(echo "$pdb_resp"|jq -r '.data[0].ix_count' 2>/dev/null)
+if [[ $ix_val =~ ^[0-9]+$ ]];then
+conn[ix]="$ix_val"
+conn[ix_fallback]=1
+fi
+fi
 }
 get_bgp(){
 bgp[org]="${bgp[org]:-${getbgp[org-name]:-${getbgp[organization]:-${getbgp[orgname]:-${getbgp[owner]:-${getbgp[dscr]%%,*:-${getbgp[netname]:-${getbgp[ownerid]:-${getbgp[mnt-by]}}}}}}}}}"
@@ -911,10 +1108,10 @@ corg=()
 ctarget=()
 ctier1=()
 cupstream=()
-local RESPONSE=$(curl $CurlARG -$1 --user-agent "$UA_Browser" --max-time 10 -Ls "https://bgp.tools/prefix/$IP")
+local RESPONSE=$(curl $CurlARG -$1 --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://bgp.tools/prefix/$IP")
 if [[ $RESPONSE == *"Overlapping Prefixes Detected"* ]];then
 bgp[prefix]=$(echo "$RESPONSE"|grep -o 'href="/prefix/[^"]*'|head -1|cut -d'/' -f3-)
-RESPONSE=$(curl $CurlARG -$1 --user-agent "$UA_Browser" --max-time 10 -Ls "https://bgp.tools/prefix/${bgp[prefix]}")
+RESPONSE=$(curl $CurlARG -$1 --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://bgp.tools/prefix/${bgp[prefix]}")
 fi
 bgp[prefix]=$(echo "$RESPONSE"|sed -n 's/.*<p id="network-name" class="heading-xlarge">\([^<]*\)<\/p>.*/\1/p')
 if [[ ${bgp[prefix]} == */* ]];then
@@ -1000,6 +1197,216 @@ bgp[prefixnum]="${bgp[prefix]##*/}"
 fi
 get_bgp
 }
+db_bgp_fallback(){
+if [[ -n ${bgp[asn]} && -n ${bgp[org]} && -n ${bgp[prefix]} && -n ${bgp[prefixnum]} &&
+-n ${bgp[rir]} && -n ${bgp[countrycode]} && -n ${bgp[address]} &&
+-n ${bgp[regdate]} && -n ${bgp[moddate]} ]];then
+return
+fi
+local curl_ip_opt=""
+[[ $1 -eq 4 ]]&&curl_ip_opt="-4"
+local holder_fallback=""
+if [[ -z ${bgp[asn]} || -z ${bgp[prefix]} || -z ${bgp[prefixnum]} || -z ${bgp[org]} ]];then
+local po_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://stat.ripe.net/data/prefix-overview/data.json?resource=$IP")
+if [[ -n $po_resp && "$(echo "$po_resp"|jq -r '.data | type' 2>/dev/null)" == "object" ]];then
+if [[ -z ${bgp[prefix]} || -z ${bgp[prefixnum]} ]];then
+local po_announced=$(echo "$po_resp"|jq -r '.data.announced // false' 2>/dev/null)
+local po_prefix=$(echo "$po_resp"|jq -r '.data.resource // empty' 2>/dev/null)
+if [[ $po_announced == "true" && $po_prefix == */* && ${po_prefix##*/} =~ ^[0-9]+$ ]];then
+bgp[prefix]="${po_prefix,,}"
+bgp[ip0]="${bgp[prefix]%%/*}"
+bgp[prefixnum]="${bgp[prefix]##*/}"
+fi
+fi
+if [[ -z ${bgp[asn]} ]];then
+local po_asn=$(echo "$po_resp"|jq -r '.data.asns[0].asn // empty' 2>/dev/null)
+if [[ $po_asn =~ ^[1-9][0-9]*$ ]];then
+bgp[asn]="AS$po_asn"
+fi
+fi
+holder_fallback=$(echo "$po_resp"|jq -r '(.data.asns[0].holder // "") | gsub("[\r\n]+"; " ") | gsub("[\"\\\\]"; "") | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "")' 2>/dev/null)
+fi
+fi
+if [[ -z ${bgp[asn]} ]];then
+local tid
+for tid in "${!ctarget[@]}";do
+if [[ ${ctarget[$tid]} == "true" && ${casn[$tid]} =~ ^[1-9][0-9]*$ ]];then
+bgp[asn]="AS${casn[$tid]}"
+break
+fi
+done
+fi
+local rdap_ok=0
+if [[ -z ${bgp[org]} || -z ${bgp[rir]} || -z ${bgp[countrycode]} || -z ${bgp[address]} ||
+-z ${bgp[regdate]} || -z ${bgp[moddate]} || -z ${bgp[prefix]} || -z ${bgp[prefixnum]} || -z ${bgp[asn]} ]];then
+local rdap_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://rdap.org/ip/$IP")
+if [[ -n $rdap_resp && "$(echo "$rdap_resp"|jq -r '.objectClassName // empty' 2>/dev/null)" == "ip network" ]];then
+rdap_ok=1
+if [[ -z ${bgp[rir]} ]];then
+local rdap_rir=$(echo "$rdap_resp"|jq -r '
+                    (
+                        [(.notices[]? | select(.title == "Source") | .description[]?), (.port43 // empty), (.links[]? | select(.rel == "self") | .href)]
+                        | map(select(type == "string")) | join(" ") | ascii_downcase
+                    ) as $s |
+                    if ($s | test("ripe")) then "RIPE"
+                    elif ($s | test("arin")) then "ARIN"
+                    elif ($s | test("apnic|jpnic|krnic|cnnic|twnic|idnic|irinn|vnnic")) then "APNIC"
+                    elif ($s | test("lacnic|registro\\.br|nic\\.mx")) then "LACNIC"
+                    elif ($s | test("afrinic")) then "AFRINIC"
+                    else "" end
+                ' 2>/dev/null)
+[[ $rdap_rir =~ ^(RIPE|APNIC|ARIN|LACNIC|AFRINIC)$ ]]&&bgp[rir]="$rdap_rir"
+fi
+if [[ -z ${bgp[countrycode]} ]];then
+local rdap_cc=$(echo "$rdap_resp"|jq -r '.country // empty' 2>/dev/null)
+rdap_cc="${rdap_cc^^}"
+[[ $rdap_cc =~ ^[A-Z]{2}$ ]]&&bgp[countrycode]="$rdap_cc"
+fi
+if [[ -z ${bgp[regdate]} ]];then
+local rdap_reg=$(echo "$rdap_resp"|jq -r '([.events[]? | select(.eventAction == "registration") | .eventDate] | .[0] // empty)' 2>/dev/null)
+[[ -n $rdap_reg ]]&&bgp[regdate]="$(parse_date "${rdap_reg%%T*}")"
+fi
+if [[ -z ${bgp[moddate]} ]];then
+local rdap_mod=$(echo "$rdap_resp"|jq -r '([.events[]? | select(.eventAction == "last changed") | .eventDate] | .[0] // empty)' 2>/dev/null)
+[[ -n $rdap_mod ]]&&bgp[moddate]="$(parse_date "${rdap_mod%%T*}")"
+fi
+if [[ -z ${bgp[org]} ]];then
+local rdap_org=$(echo "$rdap_resp"|jq -r '
+                    def vval($k): ((.vcardArray[1]? // [] | map(select(type == "array" and .[0] == $k)) | .[0][3]?) | if type == "string" and length > 0 then . else null end);
+                    def has_role($r): ((.roles // []) | index($r) != null);
+                    (
+                        [.entities[]? | select(has_role("registrant") and vval("kind") == "org") | (vval("fn") // vval("org"))] +
+                        [.remarks[]? | select((.title // "" | ascii_downcase) == "description") | .description[0]?] +
+                        [.entities[]? | select(has_role("registrant")) | (vval("org") // vval("fn"))] +
+                        [.entities[]? | select(vval("kind") == "org") | (vval("fn") // vval("org"))] +
+                        [.name?]
+                    ) | map(select(type == "string" and length > 0)) | .[0] // empty
+                    | gsub("[\r\n]+"; " ") | gsub("[\"\\\\]"; "") | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "")
+                ' 2>/dev/null)
+[[ -n $rdap_org ]]&&bgp[org]="$rdap_org"
+fi
+if [[ -z ${bgp[address]} ]];then
+local rdap_addr=$(echo "$rdap_resp"|jq -r '
+                    def vval($k): ((.vcardArray[1]? // [] | map(select(type == "array" and .[0] == $k)) | .[0][3]?) | if type == "string" and length > 0 then . else null end);
+                    def vadr: (.vcardArray[1]? // [] | map(select(type == "array" and .[0] == "adr")) | .[0] |
+                        if . == null then null
+                        elif (.[1]?.label? | type) == "string" and (.[1].label | length) > 0 then .[1].label
+                        elif (.[3]? | type) == "array" then ([.[3][] | if type == "array" then join(", ") else tostring end | select(length > 0)] | if length > 0 then join(", ") else null end)
+                        else null end);
+                    def has_role($r): ((.roles // []) | index($r) != null);
+                    (
+                        [.entities[]? | select(has_role("registrant") and vval("kind") == "org") | vadr] +
+                        [.entities[]? | select(has_role("registrant")) | vadr] +
+                        [.entities[]? | select(has_role("administrative") or has_role("technical")) | vadr] +
+                        [.remarks[]? | select((.title // "" | ascii_downcase) == "description" and ((.description // []) | length) > 1) | (.description[1:] | join(", "))]
+                    ) | map(select(type == "string" and length > 0)) | .[0] // empty
+                    | gsub("\r"; "") | gsub("\n+"; ", ") | gsub("[\"\\\\]"; "") | gsub(",[[:space:]]*,"; ",") | gsub("[[:space:]]*,[[:space:]]*"; ", ") | gsub("[[:space:]]+"; " ") | sub("^[, ]+"; "") | sub("[, ]+$"; "")
+                ' 2>/dev/null)
+[[ -n $rdap_addr ]]&&bgp[address]="$rdap_addr"
+fi
+if [[ -z ${bgp[geofeed]} ]];then
+local rdap_gf=$(echo "$rdap_resp"|jq -r '
+                    (
+                        [.links[]? | select(.rel == "geofeed") | .href] +
+                        [.remarks[]?.description[]? | select(type == "string") | try capture("(?i)geofeed[[:space:]:]+(?<u>https?://[^[:space:]\"\\\\]+)").u catch empty]
+                    ) | map(select(type == "string" and test("^https?://"))) | .[0] // empty
+                ' 2>/dev/null)
+[[ $rdap_gf =~ ^https?:// ]]&&bgp[geofeed]="$rdap_gf"
+fi
+if [[ -z ${bgp[prefix]} || -z ${bgp[prefixnum]} ]];then
+local rdap_pfx=$(echo "$rdap_resp"|jq -r '
+                    .cidr0_cidrs[0]? | select(. != null) |
+                    ((.v4prefix // .v6prefix // empty) + "/" + ((.length // empty) | tostring))
+                ' 2>/dev/null)
+if [[ $rdap_pfx == */* && ${rdap_pfx##*/} =~ ^[0-9]+$ ]];then
+bgp[prefix]="${rdap_pfx,,}"
+bgp[ip0]="${bgp[prefix]%%/*}"
+bgp[prefixnum]="${bgp[prefix]##*/}"
+fi
+fi
+if [[ -z ${bgp[asn]} ]];then
+local rdap_asn=$(echo "$rdap_resp"|jq -r '(.arin_originas0_originautnums[0]? // .nicbr_autnum? // empty) | tostring' 2>/dev/null)
+[[ $rdap_asn =~ ^[1-9][0-9]*$ ]]&&bgp[asn]="AS$rdap_asn"
+fi
+fi
+fi
+if [[ -z ${bgp[rir]} ]];then
+local rir_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://stat.ripe.net/data/rir/data.json?resource=$IP")
+local rir_val=$(echo "$rir_resp"|jq -r '.data.rirs[0].rir // empty' 2>/dev/null)
+case "${rir_val^^}" in
+*RIPE*)bgp[rir]="RIPE";;
+*APNIC*)bgp[rir]="APNIC";;
+*ARIN*)bgp[rir]="ARIN";;
+*LACNIC*)bgp[rir]="LACNIC";;
+*AFRINIC*)bgp[rir]="AFRINIC"
+esac
+fi
+if [[ -z ${bgp[countrycode]} ]];then
+local geo_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://stat.ripe.net/data/rir-geo/data.json?resource=$IP")
+local geo_cc=$(echo "$geo_resp"|jq -r '.data.located_resources[0].location // empty' 2>/dev/null)
+geo_cc="${geo_cc^^}"
+[[ $geo_cc =~ ^[A-Z]{2}$ ]]&&bgp[countrycode]="$geo_cc"
+fi
+if [[ $rdap_ok -eq 0 && (-z ${bgp[org]} || -z ${bgp[address]} || -z ${bgp[regdate]} || -z ${bgp[moddate]} || -z ${bgp[countrycode]}) ]];then
+local wh_resp=$(curl $CurlARG $curl_ip_opt --user-agent "NetQuality Script by xykt@GitHub" --max-time 10 -Ls "https://stat.ripe.net/data/whois/data.json?resource=$IP")
+if [[ -n $wh_resp && "$(echo "$wh_resp"|jq -r '.data.records | type' 2>/dev/null)" == "array" ]];then
+getbgp=()
+local wh_k wh_v last_k=""
+while IFS=$'\t' read -r wh_k wh_v;do
+wh_k="${wh_k,,}"
+[[ ! $wh_k =~ ^[a-z0-9-]+$ || -z $wh_v ]]&&continue
+if [[ $wh_k == "$last_k" ]];then
+getbgp["$wh_k"]+=", $wh_v"
+elif [[ -z ${getbgp[$wh_k]} ]];then
+getbgp["$wh_k"]="$wh_v"
+last_k="$wh_k"
+else
+last_k=""
+fi
+done < <(echo "$wh_resp"|jq -r '((.data.records // [])[]?[]?, (.data.irr_records // [])[]?[]?) | select(.key != null and .value != null) | (.value | tostring | gsub("[\r\n]+"; " ") | gsub("[\"\\\\]"; "") | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "")) as $v | select(($v | length) > 0) | "\(.key)\t\($v)"' 2>/dev/null)
+[[ -z ${bgp[org]} && -z ${getbgp[org-name]} && -z ${getbgp[organization]} && -z ${getbgp[orgname]} && -z ${getbgp[owner]} && -n ${getbgp[descr]} ]]&&getbgp[dscr]="${getbgp[descr]}"
+for wh_k in created regdate last-modified updated changed;do
+[[ -n ${getbgp[$wh_k]} ]]&&getbgp["$wh_k"]="${getbgp[$wh_k]%%T*}"
+done
+if [[ -z ${bgp[asn]} ]];then
+local wh_asn="${getbgp[origin]:-${getbgp[originas]:-${getbgp[aut-num]}}}"
+wh_asn=$(echo "${wh_asn%%,*}"|sed -E 's/^[[:space:]]*[Aa][Ss]//; s/[^0-9].*$//; s/^0+//')
+[[ $wh_asn =~ ^[1-9][0-9]*$ ]]&&bgp[asn]="AS$wh_asn"
+fi
+if [[ -z ${bgp[prefix]} || -z ${bgp[prefixnum]} ]];then
+local wh_pfx="${getbgp[route]:-${getbgp[route6]:-${getbgp[cidr]:-${getbgp[inetnum]:-${getbgp[inet6num]}}}}}"
+wh_pfx="${wh_pfx%%,*}"
+if [[ $wh_pfx == */* && ${wh_pfx##*/} =~ ^[0-9]+$ ]];then
+bgp[prefix]="${wh_pfx,,}"
+bgp[ip0]="${bgp[prefix]%%/*}"
+bgp[prefixnum]="${bgp[prefix]##*/}"
+fi
+fi
+get_bgp
+fi
+fi
+if [[ -z ${bgp[org]} && -n $holder_fallback ]];then
+bgp[org]="$holder_fallback"
+fi
+if [[ -z ${bgp[org]} ]];then
+local cid
+for cid in "${!ctarget[@]}";do
+if [[ ${ctarget[$cid]} == "true" && -n ${corg[$cid]} && ${corg[$cid]} != "unknown" ]];then
+bgp[org]="${corg[$cid]}"
+break
+fi
+done
+fi
+if [[ -n ${bgp[countrycode]} && -z ${bgp[country]} && -n $ISO3166 ]];then
+bgp[country]=$(echo "$ISO3166"|jq --arg code "${bgp[countrycode]}" -r '.[] | select(.["alpha-2"] == $code) | .name // ""' 2>/dev/null)
+[[ -z ${bgp[region]} ]]&&bgp[region]=$(echo "$ISO3166"|jq --arg code "${bgp[countrycode]}" -r '.[] | select(.["alpha-2"] == $code) | .region // ""' 2>/dev/null)
+[[ -z ${bgp[subregion]} ]]&&bgp[subregion]=$(echo "$ISO3166"|jq --arg code "${bgp[countrycode]}" -r '.[] | select(.["alpha-2"] == $code) | ."sub-region" // ""' 2>/dev/null)
+[[ -z ${bgp[intermediateregion]} ]]&&bgp[intermediateregion]=$(echo "$ISO3166"|jq --arg code "${bgp[countrycode]}" -r '.[] | select(.["alpha-2"] == $code) | ."intermediate-region" // ""' 2>/dev/null)
+[[ ${bgp[region]} == "null" ]]&&bgp[region]=""
+[[ ${bgp[subregion]} == "null" ]]&&bgp[subregion]=""
+[[ ${bgp[intermediateregion]} == "null" ]]&&bgp[intermediateregion]=""
+fi
+}
 get_neighbor(){
 local temp_info="$Font_Cyan$Font_B${sinfo[neighbor]}$Font_Suffix"
 ((ibar_step+=1))
@@ -1010,11 +1417,11 @@ local convert_output
 local cidr="${IP%.*}.0/24"
 if [[ ${bgp[prefixnum]} != "24" ]];then
 bgp[neighbortotal]="256"
-convert_output=$(curl -s -m 10 --user-agent "$UA_Browser" "https://bgp.tools/pfximg/$cidr"|convert png:- txt:- 2>/dev/null)
+convert_output=$(curl -s -m 10 --user-agent "NetQuality Script by xykt@GitHub" "https://bgp.tools/pfximg/$cidr"|convert png:- txt:- 2>/dev/null)
 [[ -n $convert_output ]]&&bgp[neighboractive]=$(grep -E -c "#0003FF|#4041BE" <<<"$convert_output")
 fi
 bgp[iptotal]="$((2**(32-${bgp[prefixnum]})))"
-convert_output=$(curl -s -m 10 --user-agent "$UA_Browser" "https://bgp.tools/pfximg/${bgp[prefix]}"|convert png:- txt:- 2>/dev/null)
+convert_output=$(curl -s -m 10 --user-agent "NetQuality Script by xykt@GitHub" "https://bgp.tools/pfximg/${bgp[prefix]}"|convert png:- txt:- 2>/dev/null)
 [[ -n $convert_output ]]&&bgp[ipactive]=$(grep -E -c "#0003FF|#4041BE" <<<"$convert_output")
 }
 generate_uuidv4(){
@@ -1288,12 +1695,12 @@ local rmode="$2"
 local rnum="$3"
 local ipv="$4"
 local response
-local max_retries=10
+local max_retries=3
 local retry_delay=5
 local retry_count=0
 while [[ $retry_count -lt $max_retries ]];do
 response=$(timeout -s SIGKILL 50 nexttrace -p 80 -q 8 -"$ipv" --"$rmode" --raw --psize 1400 "$domain" 2>/dev/null)
-[[ $response != *"*please try again later*"* && $response == *"traceroute to"* ]]&&break
+[[ $response != *"*please try again later*"* && $response == *"NextTrace API"* ]]&&break
 retry_count=$((retry_count+1))
 [[ $retry_count -lt $max_retries ]]&&sleep "$retry_delay"
 done
@@ -1572,7 +1979,7 @@ rdomain[6]="sh-cm-v$ipv.ip.zstaticcdn.com"
 rdomain[7]="gd-ct-v$ipv.ip.zstaticcdn.com"
 rdomain[8]="gd-cu-v$ipv.ip.zstaticcdn.com"
 rdomain[9]="gd-cm-v$ipv.ip.zstaticcdn.com"
-local max_threads=18
+local max_threads=10
 local available_memory=1024
 [[ "$(uname)" != "Darwin" ]]&&available_memory=$(free -m|awk '/Mem:/ {print $7}')
 local max_threads_by_memory=$(echo "$available_memory / 28"|bc)
@@ -2077,10 +2484,29 @@ port=$((RANDOM%(portu-portl+1)+portl))
 local response=$(timeout 20 iperf3 $ipv$sendrecv -J -t 6 -c "$server" -p "$port" 2>&1)
 if [[ -n $response && $response != *"iperf3: error"* && $response != *"\"error\":"* ]];then
 local bits_per_second=$(echo "$response"|jq -r '.end.sum_received.bits_per_second')
-local retransmits=$(echo "$response"|jq -r '.end.sum_sent.retransmits')
+local retransmits=$(echo "$response"|jq -r '.end.sum_sent.retransmits // .end.streams[0].sender.retransmits')
+local sent_bytes=$(echo "$response"|jq -r '.end.sum_sent.bytes // .end.sum_received.bytes')
+local tcp_mss=$(echo "$response"|jq -r '.start.tcp_mss_default // 0')
+if [[ ! $tcp_mss =~ ^[0-9]+$ || $tcp_mss -le 0 ]];then
+[[ $4 -eq 6 ]]&&tcp_mss=1428||tcp_mss=1448
+fi
 if [[ -n $bits_per_second && $bits_per_second != "null" && -n $retransmits && $retransmits != "null" ]];then
 iperfresu[s]=$bits_per_second
-iperfresu[r]=$retransmits
+if [[ $retransmits =~ ^[0-9]+$ && $sent_bytes =~ ^[0-9]+$ && $sent_bytes -gt 0 ]];then
+iperfresu[r]=$(LC_ALL=C awk -v r="$retransmits" -v b="$sent_bytes" -v mss="$tcp_mss" 'BEGIN{
+                        denom = (b / mss) + r
+                        if (denom <= 0) {
+                            print -1
+                            exit
+                        }
+                        pct = int(r * 100 / denom + 0.5)
+                        if (pct < 0) pct = 0
+                        if (pct > 100) pct = 100
+                        print pct
+                    }')
+else
+iperfresu[r]=-1
+fi
 return 0
 fi
 fi
@@ -2114,34 +2540,35 @@ local tmp_space=$((6-${#mbps}))
 echo "$color$(printf "%${tmp_space}s\n")$Font_U$mbps$Font_Suffix"
 }
 convert_retr(){
-local num=$1
-local color
-local result
-if [ "$num" -lt 0 ];then
-echo -e "${Font_Red}RROR$Font_Suffix"
+local num="$1"
+local spd_val="${2:--1}"
+local color val
+if [[ ! $num =~ ^-?[0-9]+([.][0-9]+)?$ ]];then
+echo -e "$Font_Red   -$Font_Suffix"
 return
 fi
-if [[ $num -eq 0 ]];then
+if LC_ALL=C awk -v n="$num" 'BEGIN{exit !(n < 0)}';then
+if [[ $spd_val =~ ^-?[0-9]+([.][0-9]+)?$ ]]&&LC_ALL=C awk -v s="$spd_val" 'BEGIN{exit !(s >= 0)}';then
+echo -e "$Font_Red   -$Font_Suffix"
+else
+echo -e "${Font_Red}RROR$Font_Suffix"
+fi
+return
+fi
+val=$(LC_ALL=C awk -v n="$num" 'BEGIN{
+        v = int(n + 0.5)
+        if (v < 0) v = 0
+        if (v > 100) v = 100
+        print v
+    }')
+if [[ $val -le 10 ]];then
 color=$Font_Green
-elif [[ $num -ge 1 && $num -le 99 ]];then
+elif [[ $val -lt 20 ]];then
 color=$Font_Yellow
-elif [[ $num -gt 99 ]];then
-color=$Font_Red
 else
 color=$Font_Red
 fi
-if [[ $num -lt 1000 ]];then
-result=$num
-elif [[ $num -ge 1000 && $num -lt 10000 ]];then
-result="${num:0:1}k"
-elif [[ $num -ge 10000 && $num -lt 100000 ]];then
-result="${num:0:2}k"
-elif [[ $num -ge 100000 && $num -lt 1000000 ]];then
-result=".${num:0:1}m"
-else
-result="1m+"
-fi
-echo "$color$(printf '%4s' "$result")$Font_Suffix"
+echo "$color$(printf '%4s' "$val%")$Font_Suffix"
 }
 process_wwpingtestresult(){
 local testresult=$1
@@ -2209,7 +2636,7 @@ fi
 if [[ $mode_low -eq 1 ]];then
 iresu[$key]="$Font_Cyan${icity[$key]}$(printf "%${tmp_space}s\n")${midresu[$key$ipv]}        ${Font_Green}SKIP$Font_Suffix        "
 else
-iresu[$key]="$Font_Cyan${icity[$key]}$(printf "%${tmp_space}s\n")${midresu[$key$ipv]}$(convert_b2m ${isout[$key${ipv}1]})$(convert_retr ${isout[$key${ipv}2]})$(convert_b2m ${isout[$key${ipv}3]})$(convert_retr ${isout[$key${ipv}4]})"
+iresu[$key]="$Font_Cyan${icity[$key]}$(printf "%${tmp_space}s\n")${midresu[$key$ipv]}$(convert_b2m ${isout[$key${ipv}1]})$(convert_retr ${isout[$key${ipv}2]} ${isout[$key${ipv}1]})$(convert_b2m ${isout[$key${ipv}3]})$(convert_retr ${isout[$key${ipv}4]} ${isout[$key${ipv}3]})"
 fi
 done
 }
@@ -2284,143 +2711,572 @@ fi
 done
 ((count%2!=0))&&echo
 }
+resolve_cn_tos_ips(){
+local fqdn="$1"
+local raw=""
+if command -v getent >/dev/null 2>&1;then
+raw=$(getent ahostsv4 "$fqdn" 2>/dev/null|awk '{print $1}')
+fi
+if [[ -z $raw ]]&&command -v dig >/dev/null 2>&1;then
+raw=$(dig +short A "$fqdn" 2>/dev/null)
+fi
+if [[ -z $raw ]]&&command -v host >/dev/null 2>&1;then
+raw=$(host -t A "$fqdn" 2>/dev/null|awk '/has address/ {print $NF}')
+fi
+if [[ -z $raw ]]&&command -v nslookup >/dev/null 2>&1;then
+raw=$(nslookup -type=A "$fqdn" 2>/dev/null|awk '/^Name:/{ok=1;next} ok && /^Address:/{print $2}')
+fi
+if [[ -z $raw ]]&&command -v dscacheutil >/dev/null 2>&1;then
+raw=$(dscacheutil -q host -a name "$fqdn" 2>/dev/null|awk '/^ip_address:/ {print $2}')
+fi
+if [[ -z $raw ]];then
+raw=$(curl $CurlARG -4 -s --connect-timeout 3 --max-time 5 \
+-H "accept: application/dns-json" \
+"https://cloudflare-dns.com/dns-query?name=$fqdn&type=A" 2>/dev/null|jq -r '.Answer[]? | select(.type==1) | .data' 2>/dev/null)
+fi
+printf '%s\n' "$raw"|awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !seen[$0]++'
+}
+sample_cn_tcp_retrans(){
+local dst_ip="$1"
+ss -tin -4 state established 2>/dev/null|awk -v ep="$dst_ip:443" '
+        index($0, ep) > 0 { hit=1; next }
+        hit {
+            hit=0
+            retr=0; segs=0; dsegs=0
+            for (i=1; i<=NF; i++) {
+                if ($i ~ /^retrans:[0-9]+\/[0-9]+$/) {
+                    split($i, a, "/")
+                    retr = a[2] + 0
+                } else if ($i ~ /^data_segs_out:[0-9]+$/) {
+                    split($i, a, ":")
+                    dsegs = a[2] + 0
+                } else if ($i ~ /^segs_out:[0-9]+$/) {
+                    split($i, a, ":")
+                    segs = a[2] + 0
+                }
+            }
+            denom = (dsegs > 0 ? dsegs : segs)
+            if (denom > best_d) {
+                best_d = denom
+                best_r = retr
+            }
+        }
+        END {
+            if (best_d > 0) printf "%d %d\n", best_r, best_d
+        }
+    '
+}
+probe_cn_tos_ip(){
+local bucket_host="$1"
+local dst_ip="$2"
+local max_sec=8
+local chunk_bytes=524288000
+local -a common_opts=(-4 --http1.1 -sS --fail --connect-timeout 4 --max-time "$max_sec" --resolve "$bucket_host:443:$dst_ip" -A "$UA_Browser")
+[[ -z $usePROXY ]]&&common_opts+=(--noproxy '*')
+local recv_bps=-1 recv_ms=-1 send_bps=-1 send_ms=-1 retr_pct=-1
+local meta rc code sz spd t_conn t_tls t_pre t_ttfb t_tot
+meta=$(curl $CurlARG "${common_opts[@]}" \
+--range "0-$((chunk_bytes-1))" -o /dev/null \
+-w '%{http_code}|%{size_download}|%{speed_download}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}|%{time_total}' \
+"https://$bucket_host/download/test" 2>/dev/null)
+rc=$?
+IFS='|' read -r code sz spd t_conn t_tls t_pre_unused t_tot <<<"$meta"
+t_ttfb="$t_pre_unused"
+local dl_ok=0
+if [[ $rc -eq 0 && $code =~ ^2[0-9][0-9]$ && ${sz:-0} -gt 0 ]];then
+dl_ok=1
+elif [[ $rc -eq 28 && ${sz:-0} -gt 0 ]]&&LC_ALL=C awk -v t="${t_tot:-0}" -v m="$max_sec" 'BEGIN{exit !(t >= m - 0.2)}';then
+dl_ok=1
+fi
+if [[ $dl_ok -eq 1 ]];then
+recv_bps=$(LC_ALL=C awk -v bytes="$sz" -v spd="$spd" -v st="${t_ttfb:-0}" -v tot="${t_tot:-0}" 'BEGIN{
+            dur = tot - st
+            if (dur >= 0.2) bps = (bytes / dur) * 8
+            else if (tot > 0) bps = (bytes / tot) * 8
+            else bps = spd * 8
+            if (bps >= 50000) printf "%.0f", bps
+            else print -1
+        }')
+if [[ $recv_bps -gt 0 ]];then
+recv_ms=$(LC_ALL=C awk -v c="${t_conn:-0}" -v a="${t_tls:-0}" -v s="${t_ttfb:-0}" 'BEGIN{
+                ms = -1
+                if (a > c && a > 0) ms = (a - c) * 500
+                else if (s > c && s > 0) ms = (s - c) * 1000
+                else if (c > 0) ms = c * 1000
+                if (ms >= 0) {
+                    v = int(ms + 0.5)
+                    if (v < 1) v = 1
+                    print v
+                } else print -1
+            }')
+fi
+fi
+if [[ $dl_ok -eq 0 && (-z $code || $code == "000") && ${sz:-0} -eq 0 ]];then
+printf '%s %s %s %s %s\n' "$send_bps" "$send_ms" "$recv_bps" "$recv_ms" "$retr_pct"
+return 1
+fi
+local obj_id
+obj_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null||true)
+[[ $obj_id =~ ^[0-9a-fA-F-]{16,}$ ]]||obj_id="$(date +%s)-$RANDOM-$RANDOM"
+local obj_path="upload/$obj_id"
+local ss_tmp="" ss_pid=""
+if command -v ss >/dev/null 2>&1;then
+ss_tmp=$(mktemp "${TMPDIR:-/tmp}/nq_ss.XXXXXX" 2>/dev/null||echo "/tmp/nq_ss_$$_$RANDOM")
+: >"$ss_tmp"
+(trap 'exit 0' TERM INT
+local snap
+while :;do
+snap=$(sample_cn_tcp_retrans "$dst_ip")
+[[ -n $snap ]]&&printf '%s\n' "$snap" >"$ss_tmp.cur"&&mv -f "$ss_tmp.cur" "$ss_tmp"
+sleep 0.08 2>/dev/null||sleep 1
+done) > \
+/dev/null 2>&1&
+ss_pid=$!
+fi
+meta=$(dd if=/dev/zero bs=1048576 count=500 2>/dev/null|curl $CurlARG "${common_opts[@]}" \
+-X PUT -H "Content-Length: $chunk_bytes" --upload-file - \
+-o /dev/null \
+-w '%{http_code}|%{size_upload}|%{speed_upload}|%{time_connect}|%{time_appconnect}|%{time_pretransfer}|%{time_total}' \
+"https://$bucket_host/$obj_path" 2>/dev/null)
+rc=$?
+if [[ -n $ss_pid ]];then
+kill "$ss_pid" 2>/dev/null
+wait "$ss_pid" 2>/dev/null
+fi
+curl $CurlARG "${common_opts[@]}" --max-time 5 -X DELETE -o /dev/null \
+"https://$bucket_host/$obj_path" >/dev/null 2>&1||true
+IFS='|' read -r code sz spd t_conn t_tls t_pre t_tot <<<"$meta"
+local ul_ok=0
+if [[ $rc -eq 0 && $code =~ ^2[0-9][0-9]$ && ${sz:-0} -gt 0 ]];then
+ul_ok=1
+elif [[ $rc -eq 28 && ${sz:-0} -gt 0 ]]&&LC_ALL=C awk -v t="${t_tot:-0}" -v m="$max_sec" 'BEGIN{exit !(t >= m - 0.2)}';then
+ul_ok=1
+fi
+if [[ $ul_ok -eq 1 ]];then
+send_bps=$(LC_ALL=C awk -v bytes="$sz" -v spd="$spd" -v pre="${t_pre:-0}" -v tot="${t_tot:-0}" 'BEGIN{
+            dur = tot - pre
+            if (dur >= 0.2) bps = (bytes / dur) * 8
+            else if (tot > 0) bps = (bytes / tot) * 8
+            else bps = spd * 8
+            if (bps >= 50000) printf "%.0f", bps
+            else print -1
+        }')
+if [[ $send_bps -gt 0 ]];then
+send_ms=$(LC_ALL=C awk -v c="${t_conn:-0}" -v a="${t_tls:-0}" 'BEGIN{
+                ms = -1
+                if (a > c && a > 0) ms = (a - c) * 500
+                else if (c > 0) ms = c * 1000
+                if (ms >= 0) {
+                    v = int(ms + 0.5)
+                    if (v < 1) v = 1
+                    print v
+                } else print -1
+            }')
+if [[ -n $ss_tmp && -s $ss_tmp ]];then
+local r_cnt d_cnt
+read -r r_cnt d_cnt <"$ss_tmp"
+if [[ $r_cnt =~ ^[0-9]+$ && $d_cnt =~ ^[0-9]+$ && $d_cnt -gt 0 ]];then
+retr_pct=$(LC_ALL=C awk -v r="$r_cnt" -v d="$d_cnt" 'BEGIN{
+                        p = int(r * 100 / d + 0.5)
+                        if (p < 0) p = 0
+                        if (p > 100) p = 100
+                        print p
+                    }')
+fi
+fi
+fi
+fi
+[[ -n $ss_tmp ]]&&rm -f "$ss_tmp" "$ss_tmp.cur"
+printf '%s %s %s %s %s\n' "$send_bps" "$send_ms" "$recv_bps" "$recv_ms" "$retr_pct"
+[[ $send_bps -gt 0 && $recv_bps -gt 0 ]]
+}
 parse_speedtest_result(){
-local tid="$1"
-local tcode="$2"
-local infolen
+local fqdn="$1"
+local bucket_host="$2"
+local tcode="$3"
+local step_val="$4"
+local infolen infotxt
 if [[ $YY == "cn" ]];then
 infolen=$((${#scity[$tcode]}*2+${#spv[$tcode]}*2))
 infotxt="${scity[$tcode]}${spv[$tcode]}"
 else
-infolen=$((${#scity[$tcode]}+${#spv[$tcode]}+1))
-infotxt="${scity[$tcode]} ${spv[$tcode]}"
+infolen=$((${#spv[$tcode]}+${#scity[$tcode]}+1))
+infotxt="${spv[$tcode]} ${scity[$tcode]}"
 fi
 local temp_info="$Font_Cyan$Font_B${sinfo[speedtest]}$infotxt$Font_Suffix"
-((ibar_step+=2))
+ibar_step="$step_val"
 show_progress_bar "$temp_info" $((50-${sinfo[lspeedtest]}-infolen))&
 bar_pid="$!"&&disown "$bar_pid"
 trap "kill_progress_bar" RETURN
-local maxtry=1
+sid["$tcode"]=""
 sout["${tcode}1"]=-1
 sout["${tcode}2"]=-1
 sout["${tcode}3"]=-1
 sout["${tcode}4"]=-1
-local i
-for ((i=1; i<=maxtry; i++));do
-local response=$(speedtest --accept-gdpr --accept-license -f json -s "$tid" 2>&1)
-response=$(echo "$response"|sed -n '/^{/,/^}/p')
-if [[ -n $response && $response != *"[error]"* && $response != *"\"error\""* ]];then
-local download_bandwidth=$(echo "$response"|jq '.download.bandwidth')
-sout["${tcode}3"]=$((download_bandwidth*8))
-local upload_bandwidth=$(echo "$response"|jq '.upload.bandwidth')
-sout["${tcode}1"]=$((upload_bandwidth*8))
-local download_latency_iqm=$(echo "$response"|jq '.download.latency.iqm')
-sout["${tcode}4"]=${download_latency_iqm%.*}
-local upload_latency_iqm=$(echo "$response"|jq '.upload.latency.iqm')
-sout["${tcode}2"]=${upload_latency_iqm%.*}
-return 0
+sout["${tcode}5"]=-1
+local -a ip_list=()
+local ip
+while IFS= read -r ip;do
+[[ -n $ip ]]&&ip_list+=("$ip")
+done < <(resolve_cn_tos_ips "$fqdn")
+[[ ${#ip_list[@]} -eq 0 ]]&&return 1
+local best_score=0
+local best_ip="${ip_list[0]}"
+local best_s1=-1 best_s2=-1 best_s3=-1 best_s4=-1 best_s5=-1
+local cur_s1 cur_s2 cur_s3 cur_s4 cur_s5 cur_score
+for ip in "${ip_list[@]}";do
+read -r cur_s1 cur_s2 cur_s3 cur_s4 cur_s5 < <(probe_cn_tos_ip "$bucket_host" "$ip")
+cur_score=0
+[[ ${cur_s1:--1} -gt 0 ]]&&((cur_score++))
+[[ ${cur_s3:--1} -gt 0 ]]&&((cur_score++))
+if ((cur_score>best_score));then
+best_score=$cur_score
+best_ip="$ip"
+best_s1="$cur_s1"
+best_s2="$cur_s2"
+best_s3="$cur_s3"
+best_s4="$cur_s4"
+best_s5="$cur_s5"
 fi
+((best_score==2))&&break
 done
-return 1
+sid["$tcode"]="$best_ip"
+sout["${tcode}1"]="$best_s1"
+sout["${tcode}2"]="$best_s2"
+sout["${tcode}3"]="$best_s3"
+sout["${tcode}4"]="$best_s4"
+sout["${tcode}5"]="$best_s5"
+((best_score>0))
+}
+format_cn_speed(){
+local bps="$1"
+local mbps color pad
+if [[ ! $bps =~ ^-?[0-9]+([.][0-9]+)?$ ]]||LC_ALL=C awk -v b="$bps" 'BEGIN{exit !(b < 0)}';then
+echo -e "$Font_Red     E$Font_Suffix"
+return
+fi
+mbps=$(LC_ALL=C awk -v b="$bps" 'BEGIN{
+        v = int(b / 1000000 + 0.5)
+        if (v > 99999) v = 99999
+        if (v < 0) v = 0
+        print v
+    }')
+if [[ $mbps -lt 50 ]];then
+color=$Font_Red
+elif [[ $mbps -lt 200 ]];then
+color=$Font_Yellow
+else
+color=$Font_Green
+fi
+pad=$((6-${#mbps}))
+if ((pad>0));then
+echo "$color$(printf '%*s' "$pad" '')$Font_U$mbps$Font_Suffix"
+else
+echo "$color$Font_U$mbps$Font_Suffix"
+fi
 }
 convert_delay(){
-local num=$1
-local color
-local result
-if [[ ! $num =~ ^-?[0-9]+$ ]];then
-echo -e "$Font_Red     -$Font_Suffix"
+local num="$1"
+local spd_val="${2:--1}"
+local color val
+if [[ ! $num =~ ^-?[0-9]+([.][0-9]+)?$ ]];then
+echo -e "$Font_Red    -$Font_Suffix"
 return
 fi
-if [ "$num" -lt 0 ];then
-echo -e "${Font_Red}RROR  $Font_Suffix"
+if LC_ALL=C awk -v n="$num" 'BEGIN{exit !(n < 0)}';then
+if [[ $spd_val =~ ^-?[0-9]+$ && $spd_val -ge 0 ]];then
+echo -e "$Font_Red    -$Font_Suffix"
+else
+echo -e "${Font_Red}RROR $Font_Suffix"
+fi
 return
 fi
-if [[ $num -eq 0 ]];then
+val=$(LC_ALL=C awk -v n="$num" 'BEGIN{
+        v = int(n + 0.5)
+        if (v > 9999) v = 9999
+        if (v < 0) v = 0
+        print v
+    }')
+if [[ $val -eq 0 ]];then
 color=$Font_Red
-elif [[ $num -ge 1 && $num -le 150 ]];then
+elif [[ $val -le 150 ]];then
 color=$Font_Green
-elif [[ $num -ge 151 && $num -le 240 ]];then
+elif [[ $val -le 240 ]];then
 color=$Font_Yellow
 else
 color=$Font_Red
 fi
-if [[ $num -lt 1000 ]];then
-result=$num
-elif [[ $num -ge 1000 && $num -lt 10000 ]];then
-result="${num:0:1}k"
-elif [[ $num -ge 10000 && $num -lt 100000 ]];then
-result="${num:0:2}k"
-elif [[ $num -ge 100000 && $num -lt 1000000 ]];then
-result=".${num:0:1}m"
-else
-result="1m+"
+echo "$color$(printf '%5s' "$val")$Font_Suffix"
+}
+format_cn_retr(){
+local num="$1"
+local color val
+if [[ ! $num =~ ^-?[0-9]+([.][0-9]+)?$ ]]||LC_ALL=C awk -v n="$num" 'BEGIN{exit !(n < 0)}';then
+echo -e "$Font_Red    -$Font_Suffix"
+return
 fi
-echo "$color$(printf '%6s' "$result")$Font_Suffix"
+val=$(LC_ALL=C awk -v n="$num" 'BEGIN{
+        v = int(n + 0.5)
+        if (v < 0) v = 0
+        if (v > 100) v = 100
+        print v
+    }')
+if [[ $val -le 10 ]];then
+color=$Font_Green
+elif [[ $val -lt 20 ]];then
+color=$Font_Yellow
+else
+color=$Font_Red
+fi
+echo "$color$(printf '%5s' "$val%")$Font_Suffix"
 }
 speedtest_test(){
 ibar_step=36
-local json_data=$(curl -sL "${rawgithub}main/ref/speedtest_cn.json")
-declare -A codemax
-codemax[1]=0
-codemax[2]=0
-codemax[3]=0
-codemax[4]=0
-while IFS=" " read -r code id city cityzh provider providerzh;do
+local -a cn_nodes=(
+"11|ct|CT|电信|bj|Beijing|北京|probe-bucket-beijing.tos-cn-beijing.volces.com"
+"12|ct|CT|电信|sh|ShangHai|上海|probe-bucket-shanghai.tos-cn-shanghai.volces.com"
+"13|ct|CT|电信|gz|GuangZhou|广州|probe-bucket-guangzhou.tos-cn-guangzhou.volces.com"
+"21|cu|CU|联通|bj|Beijing|北京|probe-bucket-beijing.tos-cn-beijing.volces.com"
+"22|cu|CU|联通|sh|ShangHai|上海|probe-bucket-shanghai.tos-cn-shanghai.volces.com"
+"23|cu|CU|联通|gz|GuangZhou|广州|probe-bucket-guangzhou.tos-cn-guangzhou.volces.com"
+"31|cm|CM|移动|bj|Beijing|北京|probe-bucket-beijing.tos-cn-beijing.volces.com"
+"32|cm|CM|移动|sh|ShangHai|上海|probe-bucket-shanghai.tos-cn-shanghai.volces.com"
+"33|cm|CM|移动|gz|GuangZhou|广州|probe-bucket-guangzhou.tos-cn-guangzhou.volces.com")
+local idx=0 entry code isp_l isp_u isp_zh city_l city_en city_zh bucket_host fqdn step_val
+local label pad_len
+for entry in "${cn_nodes[@]}";do
+((idx++))
+IFS='|' read -r code isp_l isp_u isp_zh city_l city_en city_zh bucket_host <<<"$entry"
 if [[ $YY == "cn" ]];then
-scity["$code"]="$cityzh"
-spv["$code"]="$providerzh"
+scity["$code"]="$city_zh"
+spv["$code"]="$isp_zh"
 else
-scity["$code"]="$city"
-spv["$code"]="$provider"
+scity["$code"]="$city_en"
+spv["$code"]="$isp_u"
 fi
-sid["$code"]="$id"
-ten_digit="${code:0:1}"
-one_digit="${code:1}"
-if [[ $one_digit -gt ${codemax[$ten_digit]} ]];then
-codemax["$ten_digit"]="$one_digit"
-fi
-done < <(echo "$json_data"|jq -r '.[] | "\(.code) \(.id) \(.city) \(.cityzh) \(.provider) \(.providerzh)"')
-local skip
-local key
-local pvi
-local pvj
-for ((pvi=1; pvi<=3; pvi++));do
-skip=0
-for ((pvj=1; pvj<=2; pvj++));do
-for ((try=1; codemax[$pvi]-3+pvj-skip>0; try++));do
-key=$((pvj+skip))
-parse_speedtest_result "${sid[$pvi$key]}" "$pvi$key"
-if [[ sout[$pvi${key}1] -eq -1 && sout[$pvi${key}2] -eq -1 && sout[$pvi${key}3] -eq -1 && sout[$pvi${key}4] -eq -1 ]];then
-((skip++))
-((ibar_step-=2))
-else
-break
-fi
-done
+fqdn="tos-v4-$isp_l-$city_l.xykt.de"
+step_val=$((36+idx*12/9))
+parse_speedtest_result "$fqdn" "$bucket_host" "$code" "$step_val"
 if [[ $YY == "cn" ]];then
-tmp_space=$((13-${#scity[$pvi$key]}*2-${#spv[$pvi$key]}*2))
-sresu[$pvi$pvj]="$Font_Cyan${scity[$pvi$key]}${spv[$pvi$key]}$(printf "%${tmp_space}s\n")"
+label="${scity[$code]}${spv[$code]}"
+pad_len=$((12-${#scity[$code]}*2-${#spv[$code]}*2))
 else
-tmp_space=$((10-${#scity[$pvi$key]}))
-sresu[$pvi$pvj]="$Font_Cyan${scity[$pvi$key]}$(printf "%${tmp_space}s\n")${spv[$pvi$key]} $Font_Suffix"
+label="${spv[$code]} ${scity[$code]}"
+pad_len=$((12-${#label}))
 fi
-sresu[$pvi$pvj]+="$(convert_b2m ${sout[$pvi${key}1]})$(convert_delay ${sout[$pvi${key}2]})  $(convert_b2m ${sout[$pvi${key}3]})$(convert_delay ${sout[$pvi${key}4]})"
-done
+((pad_len<0))&&pad_len=0
+if ((pad_len>0));then
+sresu["$code"]="$Font_Cyan$label$(printf '%*s' "$pad_len" '')$Font_Suffix"
+else
+sresu["$code"]="$Font_Cyan$label$Font_Suffix"
+fi
+sresu["$code"]+="$(format_cn_speed "${sout[${code}1]}")$(convert_delay "${sout[${code}2]}" "${sout[${code}1]}")$(format_cn_speed "${sout[${code}3]}")$(convert_delay "${sout[${code}4]}" "${sout[${code}3]}")$(format_cn_retr "${sout[${code}5]}")"
 done
 }
 show_speedtest(){
 echo -ne "\r${sspeedtest[title]}\n"
-local count=0
-local keys=($(echo "${!sresu[@]}"|tr ' ' '\n'|sort -n))
-for key in "${keys[@]}";do
-((count++))
-if ((count%2==0));then
-echo -ne "${sresu[$key]}\n"
+local c
+for c in 1 2 3;do
+echo -ne "\r${sresu[1$c]}||${sresu[2$c]}\n"
+done
+for c in 1 2 3;do
+echo -ne "\r${sresu[3$c]}||\n"
+done
+}
+format_web_delay(){
+local num="$1"
+local color val
+if [[ ! $num =~ ^-?[0-9]+([.][0-9]+)?$ ]]||LC_ALL=C awk -v n="$num" 'BEGIN{exit !(n < 0)}';then
+echo -e "$Font_Red   -$Font_Suffix"
+return
+fi
+val=$(LC_ALL=C awk -v n="$num" 'BEGIN{
+        v = int(n + 0.5)
+        if (v < 0) v = 0
+        if (v > 999) v = 999
+        print v
+    }')
+if [[ $val -le 150 ]];then
+color=$Font_Green
+elif [[ $val -le 240 ]];then
+color=$Font_Yellow
 else
-echo -ne "\r${sresu[$key]}||"
+color=$Font_Red
+fi
+echo "$color$(printf '%4s' "$val")$Font_Suffix"
+}
+format_web_loss(){
+local num="$1"
+local color val
+if [[ ! $num =~ ^-?[0-9]+([.][0-9]+)?$ ]]||LC_ALL=C awk -v n="$num" 'BEGIN{exit !(n < 0)}';then
+echo -e "$Font_Red   -$Font_Suffix"
+return
+fi
+val=$(LC_ALL=C awk -v n="$num" 'BEGIN{
+        v = int(n + 0.5)
+        if (v < 0) v = 0
+        if (v > 100) v = 100
+        print v
+    }')
+if [[ $val -eq 0 ]];then
+color=$Font_Green
+elif [[ $val -le 10 ]];then
+color=$Font_Yellow
+else
+color=$Font_Red
+fi
+echo "$color$(printf '%4s' "$val%")$Font_Suffix"
+}
+webdelay_probe(){
+local cat="$1"
+local row="$2"
+local domain="$3"
+local ipv="$4"
+local count="$5"
+local mtr_iv="0.2"
+local mtr_to=30
+if [[ $EUID -ne 0 ]];then
+mtr_iv="1"
+mtr_to=45
+fi
+local response parsed loss avg
+response=$(timeout -s SIGKILL "$mtr_to" mtr -"$ipv" --tcp -P 443 -c "$count" -i "$mtr_iv" -f 100 -C -G 1 "$domain" 2>/dev/null)
+parsed=$(echo "$response"|awk -F',' '$3 == "OK" {print $7, $11; exit}')
+if [[ -n $parsed ]];then
+read -r loss avg <<<"$parsed"
+if [[ ! $loss =~ ^[0-9]+(\.[0-9]+)?$ ]];then
+loss="100"
+avg="-1"
+elif LC_ALL=C awk -v l="$loss" 'BEGIN{exit !(l >= 100)}';then
+loss="100"
+avg="-1"
+elif [[ ! $avg =~ ^[0-9]+(\.[0-9]+)?$ ]];then
+avg="-1"
+fi
+else
+loss="100"
+avg="-1"
+fi
+echo "$cat $row $avg $loss"
+}
+get_webdelay(){
+local ipv="$1"
+local temp_info="$Font_Cyan$Font_B${sinfo[webdelay]}$Font_Suffix"
+((ibar_step<98))&&ibar_step=98
+show_progress_bar "$temp_info" $((50-${sinfo[lwebdelay]}))&
+bar_pid="$!"&&disown "$bar_pid"
+trap "kill_progress_bar" RETURN
+wsite=()
+wdm=()
+wavg=()
+wloss=()
+wresu=()
+local -a web_targets=(
+"1|01|Google|www.google.com"
+"1|02|Bing|www.bing.com"
+"1|03|Yahoo|www.yahoo.com"
+"1|04|Microsoft|www.microsoft.com"
+"1|05|Apple|www.apple.com"
+"1|06|Zoom|zoom.us"
+"1|07|LinkedIn|www.linkedin.com"
+"1|08|Wikipedia|www.wikipedia.org"
+"1|09|Amazon|www.amazon.com"
+"1|10|PayPal|www.paypal.com"
+"2|01|YouTube|www.youtube.com"
+"2|02|Netflix|www.netflix.com"
+"2|03|Disney+|www.disneyplus.com"
+"2|04|AppleTV+|tv.apple.com"
+"2|05|Spotify|open.spotify.com"
+"2|06|Max|www.max.com"
+"2|07|DAZN|www.dazn.com"
+"2|08|PrimeVideo|atv-ext.amazon.com"
+"2|09|Paramount+|www.paramountplus.com"
+"2|10|TikTok|www.tiktok.com"
+"3|01|ChatGPT|chatgpt.com"
+"3|02|Claude|claude.ai"
+"3|03|Gemini|gemini.google.com"
+"3|04|Grok|grok.com"
+"3|05|Reddit|reddit.com"
+"3|06|Facebook|www.facebook.com"
+"3|07|Instagram|www.instagram.com"
+"3|08|WhatsApp|www.whatsapp.com"
+"3|09|Telegram|telegram.org"
+"3|10|X|x.com"
+"4|01|Cloudflare|www.cloudflare.com"
+"4|02|Fastly|www.fastly.com"
+"4|03|Akamai|www.akamai.com"
+"4|04|CloudFront|d1.awsstatic.com"
+"4|05|GitHubCDN|github.githubassets.com"
+"4|06|jsDelivr|cdn.jsdelivr.net"
+"4|07|GoogleDrive|drive.google.com"
+"4|08|iCloud|www.icloud.com"
+"4|09|Dropbox|www.dropbox.com"
+"4|10|OneDrive|onedrive.live.com")
+local max_rows=10
+[[ $ipv -eq 6 ]]&&max_rows=9
+local entry cat row name dom key
+for entry in "${web_targets[@]}";do
+IFS='|' read -r cat row name dom <<<"$entry"
+[[ $ipv -eq 6 && $row == "10" ]]&&continue
+key="$cat$row"
+wsite["$key"]="$name"
+wdm["$key"]="$dom"
+done
+local max_threads=40
+local available_memory=1024
+if [[ "$(uname)" != "Darwin" ]];then
+available_memory=$(free -m|awk '/Mem:/ {print $7}')
+[[ ! $available_memory =~ ^[0-9]+$ ]]&&available_memory=1024
+fi
+local max_threads_by_memory=$((available_memory/8))
+((max_threads_by_memory<1))&&max_threads_by_memory=1
+((max_threads_by_memory<max_threads))&&max_threads=$max_threads_by_memory
+local current_threads=0
+local tmpresult=$(for entry in "${web_targets[@]}"
+do
+IFS='|' read -r cat row name dom <<<"$entry"
+[[ $ipv -eq 6 && $row == "10" ]]&&continue
+webdelay_probe "$cat" "$row" "$dom" "$ipv" "$webdelay_test_count"&
+((current_threads++))
+if ((current_threads>=max_threads));then
+wait -n
+((current_threads--))
 fi
 done
-((count%2!=0))&&echo
+wait)
+local line avg_val loss_val
+while IFS= read -r line;do
+[[ -z $line ]]&&continue
+read -r cat row avg_val loss_val <<<"$line"
+[[ -z $cat || -z $row ]]&&continue
+key="$cat$row"
+wavg["$key$ipv"]="$avg_val"
+wloss["$key$ipv"]="$loss_val"
+done <<<"$tmpresult"
+local rn r c name_w
+for ((rn=1; rn<=max_rows; rn++));do
+printf -v r "%02d" "$rn"
+for c in 1 2 3 4;do
+key="$c$r"
+if [[ $c -eq 1 || $c -eq 4 ]];then
+name_w=11
+else
+name_w=10
+fi
+wresu["$key"]="$Font_Cyan$(printf "%-${name_w}s" "${wsite[$key]}")$Font_Suffix$(format_web_delay "${wavg[$key$ipv]:--1}")$(format_web_loss "${wloss[$key$ipv]:-100}")"
+done
+done
+}
+show_webdelay(){
+local ipv="$1"
+local max_rows=10
+[[ $ipv -eq 6 ]]&&max_rows=9
+echo -ne "\r${swebdelay[title]}\n"
+local rn r
+for ((rn=1; rn<=max_rows; rn++));do
+printf -v r "%02d" "$rn"
+echo -ne "\r${wresu[1$r]}||${wresu[2$r]}||${wresu[3$r]}||${wresu[4$r]}\n"
+done
 }
 show_head(){
 echo -ne "\r$(printf '%80s'|tr ' ' '*')\n"
@@ -2440,14 +3296,17 @@ echo -ne "\r$(printf '%80s'|tr ' ' '*')\n"
 }
 show_bgp(){
 echo -ne "\r${sbgp[title]}\n"
-if [[ -n ${bgp[asn]} && ${bgp[asn]} != "null" || -n ${bgp[org]} && ${bgp[org]} != "null" || -n ${bgp[prefixnum]} && ${bgp[prefixnum]} != "null" || -n ${bgp[rir]} && ${bgp[rir]} != "null" ]];then
+local raw_cidr="${bgp[prefix]}"
+[[ -z $raw_cidr && -n ${bgp[ip0]} && -n ${bgp[prefixnum]} ]]&&raw_cidr="${bgp[ip0]}/${bgp[prefixnum]}"
+local display_cidr=""
+[[ -n $raw_cidr && $raw_cidr != "null" ]]&&display_cidr=$(format_prefix_cidr "$raw_cidr")
+[[ -n $display_cidr ]]&&echo -ne "\r$Font_Cyan${sbgp[prefix]}$Font_Green$display_cidr$Font_Suffix\n"
+if [[ -n ${bgp[asn]} && ${bgp[asn]} != "null" || -n ${bgp[org]} && ${bgp[org]} != "null" || -n ${bgp[rir]} && ${bgp[rir]} != "null" ]];then
 local tmpstr=""
 local tmpinfo=""
 [[ -n ${bgp[rir]} && ${bgp[rir]} != "null" ]]&&tmpinfo="${bgp[rir]}"&&tmpstr=", "
 [[ -n ${bgp[asn]} && ${bgp[asn]} != "null" ]]&&tmpinfo="$tmpinfo$tmpstr${bgp[asn]}"&&tmpstr=" "
-[[ -n ${bgp[org]} && ${bgp[org]} != "null" ]]&&tmpinfo="$tmpinfo$tmpstr${bgp[org]}"&&tmpstr=", "
-[[ $tmpstr == " " ]]&&tmpstr=", "
-[[ -n ${bgp[prefixnum]} && ${bgp[prefixnum]} != "null" ]]&&tmpinfo="$tmpinfo${tmpstr}Prefix/${bgp[prefixnum]}"
+[[ -n ${bgp[org]} && ${bgp[org]} != "null" ]]&&tmpinfo="$tmpinfo$tmpstr${bgp[org]}"
 echo -ne "\r$Font_Cyan${sbgp[ipinfo]}$Font_Green$(wrap_text 20 "$tmpinfo")$Font_Suffix\n"
 fi
 if [[ -n ${bgp[regdate]} && -n ${bgp[moddate]} ]];then
@@ -2510,7 +3369,7 @@ echo -ne "\r$Font_Cyan${slocal[qdisc]}$Font_Green$(printf '%-13s' "${gettcp[qdis
 }
 show_conn(){
 echo -ne "\r${sconn[title]}\n"
-if [[ ${conn[ix]} -eq 99 ]];then
+if [[ ${conn[ix]} -eq 99 && ${conn[ix_fallback]} != "1" ]];then
 echo -ne "\r$Font_Cyan${sconn[ix]}$Font_Green$(printf '%-10s' "${conn[ix]}+")"
 elif [[ ${conn[ix]} -eq -1 ]];then
 echo -ne "\r$Font_Cyan${sconn[ix]}$Font_Green$(printf '%-10s' "-")"
@@ -2712,18 +3571,18 @@ esac
 done
 if [[ $mode_menu -eq 1 ]];then
 if [[ $YY == "cn" ]];then
-eval "bash <(curl -sL https://Check.Place) -N"
+"$BASH" <(curl -sL https://Check.Place) -N
 else
-eval "bash <(curl -sL https://Check.Place) -EN"
+"$BASH" <(curl -sL https://Check.Place) -EN
 fi
 exit 0
 fi
-[[ $mode_ping -eq 1 ]]&&mode_skip+="567"
+[[ $mode_ping -eq 1 ]]&&mode_skip+="5678"
 [[ $mode_low -eq 1 ]]&&mode_skip+="6"
-[[ $mode_route -eq 1 ]]&&mode_skip+="467"
+[[ $mode_route -eq 1 ]]&&mode_skip+="4678"
 [[ $mode_ping -eq 1 && $mode_skip == *"4"* ]]&&ERRORcode=9
 [[ $mode_route -eq 1 && $mode_skip == *"5"* ]]&&ERRORcode=9
-[[ $mode_skip == *"1"* && $mode_skip == *"2"* && $mode_skip == *"3"* && $mode_skip == *"4"* && $mode_skip == *"5"* && $mode_skip == *"6"* && $mode_skip == *"7"* ]]&&ERRORcode=9
+[[ $mode_skip == *"1"* && $mode_skip == *"2"* && $mode_skip == *"3"* && $mode_skip == *"4"* && $mode_skip == *"5"* && $mode_skip == *"6"* && $mode_skip == *"7"* && $mode_skip == *"8"* ]]&&ERRORcode=9
 [[ $IPV4check -eq 1 && $IPV6check -eq 0 && $IPV4work -eq 0 ]]&&ERRORcode=40
 [[ $IPV4check -eq 0 && $IPV6check -eq 1 && $IPV6work -eq 0 ]]&&ERRORcode=60
 CurlARG="$useNIC$usePROXY"
@@ -2847,9 +3706,14 @@ head_updates+=".Head |= . + { Version: \"${script_version:-null}\" } | "
 local first_asn
 first_asn=$(echo "${bgp[asn]}"|awk -F',' '{print $1}'|sed 's/^AS//')
 first_asn=${first_asn:-null}
+local bgp_cidr=""
+local raw_bgp_cidr="${bgp[prefix]}"
+[[ -z $raw_bgp_cidr && -n ${bgp[ip0]} && -n ${bgp[prefixnum]} ]]&&raw_bgp_cidr="${bgp[ip0]}/${bgp[prefixnum]}"
+[[ -n $raw_bgp_cidr && $raw_bgp_cidr != "null" ]]&&bgp_cidr=$(format_prefix_cidr "$raw_bgp_cidr")
 bgp_updates+=".BGP |= . + { ASN: \"$first_asn\" } | "
 bgp_updates+=".BGP |= . + { Organization: \"${bgp[org]:-null}\" } | "
 bgp_updates+=".BGP |= . + { Prefix: ${bgp[prefixnum]:-null} } | "
+bgp_updates+=".BGP |= . + { CIDR: \"${bgp_cidr:-null}\" } | "
 bgp_updates+=".BGP |= . + { RIR: \"${bgp[rir]:-null}\" } | "
 bgp_updates+=".BGP |= . + { RegDate: \"${bgp[regdate]:-null}\" } | "
 bgp_updates+=".BGP |= . + { ModDate: \"${bgp[moddate]:-null}\" } | "
@@ -2943,7 +3807,7 @@ done
 local speedtest_object=()
 local keys=($(echo "${!scity[@]}"|tr ' ' '\n'|sort -n))
 for key in "${keys[@]}";do
-if [[ ${sout[${key}1]} -gt 0 || ${sout[${key}2]} -gt 0 || ${sout[${key}3]} -gt 0 || ${sout[${key}4]} -gt 0 ]];then
+if [[ ${sout[${key}1]:--1} -gt 0 || ${sout[${key}2]:--1} -gt 0 || ${sout[${key}3]:--1} -gt 0 || ${sout[${key}4]:--1} -gt 0 ]];then
 speedtest_object="{
                 \"City\": \"${scity[$key]:-null}\",
                 \"Provider\": \"${spv[$key]:-null}\",
@@ -2951,11 +3815,40 @@ speedtest_object="{
                 \"SendSpeed\": \"${sout[${key}1]:-null}\",
                 \"SendDelay\": \"${sout[${key}2]:-null}\",
                 \"ReceiveSpeed\": \"${sout[${key}3]:-null}\",
-                \"ReceiveDelay\": \"${sout[${key}4]:-null}\"
+                \"ReceiveDelay\": \"${sout[${key}4]:-null}\",
+                \"SendRetransmits\": \"${sout[${key}5]:-null}\"
             }"
 netdata=$(echo "$netdata"|jq --argjson speedtest_object "$speedtest_object" '.Speedtest += [$speedtest_object]')
 fi
 done
+local webdelay_objects=()
+local wmax_rows=10
+[[ $1 -eq 6 ]]&&wmax_rows=9
+local wcat_names=("" "Websites" "Streaming" "SocialAI" "ContentDelivery")
+local wrn wr wc wkey wdelay_json wloss_json
+for wc in 1 2 3 4;do
+for ((wrn=1; wrn<=wmax_rows; wrn++));do
+printf -v wr "%02d" "$wrn"
+wkey="$wc$wr"
+[[ -z ${wsite[$wkey]} ]]&&continue
+if [[ ${wavg[$wkey$1]} =~ ^[0-9]+([.][0-9]+)?$ ]];then
+wdelay_json=$(LC_ALL=C awk -v n="${wavg[$wkey$1]}" 'BEGIN{v=int(n+0.5); if(v>999) v=999; print v}')
+else
+wdelay_json="null"
+fi
+if [[ ${wloss[$wkey$1]} =~ ^[0-9]+([.][0-9]+)?$ ]];then
+wloss_json=$(LC_ALL=C awk -v n="${wloss[$wkey$1]}" 'BEGIN{v=int(n+0.5); if(v<0) v=0; if(v>100) v=100; print v}')
+else
+wloss_json="null"
+fi
+webdelay_objects+=("{\"Category\":\"${wcat_names[$wc]}\",\"Name\":\"${wsite[$wkey]}\",\"Domain\":\"${wdm[$wkey]}\",\"Delay\":$wdelay_json,\"Loss\":$wloss_json}")
+done
+done
+if [[ ${#webdelay_objects[@]} -gt 0 ]];then
+local webdelay_array
+webdelay_array=$(printf '%s\n' "${webdelay_objects[@]}"|jq -s .)
+netdata=$(echo "$netdata"|jq --argjson webdelay_array "$webdelay_array" '.SiteDelay = $webdelay_array')
+fi
 }
 check_Net(){
 IP=$1
@@ -2967,13 +3860,16 @@ netdata='{
       "Connectivity": [],
       "Delay": [],
       "Speedtest": [],
-      "Transfer": []
+      "Transfer": [],
+      "SiteDelay": []
     }'
 [[ $2 -eq 4 ]]&&hide_ipv4 $IP
 [[ $2 -eq 6 ]]&&hide_ipv6 $IP
 countRunTimes
 [[ $mode_skip != *"1"* || $mode_skip != *"3"* ]]&&db_bgptools $2
 [[ $mode_skip != *"1"* ]]&&db_henet $2
+[[ $mode_skip != *"1"* ]]&&db_bgp_fallback $2
+[[ $mode_skip != *"3"* ]]&&calc_conn_fallback $2
 [[ $mode_skip != *"1"* && $2 -eq 4 && -n ${bgp[prefixnum]} ]]&&get_neighbor
 getnat=()
 [[ $mode_skip != *"2"* && $2 -eq 4 ]]&&get_nat
@@ -2983,6 +3879,7 @@ getnat=()
 [[ $mode_skip != *"5"* && $mode_route -eq 1 ]]&&get_route_mode $2
 [[ $mode_skip != *"6"* && $2 -eq 4 ]]&&speedtest_test
 [[ $mode_skip != *"7"* ]]&&iperf_test $2
+[[ $mode_skip != *"8"* ]]&&get_webdelay $2
 echo -ne "$Font_LineClear" 1>&2
 if [ $2 -eq 4 ]||[[ $IPV4work -eq 0 || $IPV4check -eq 0 ]];then
 for ((i=0; i<ADLines; i++));do
@@ -2998,6 +3895,7 @@ local net_report=$(show_head
 [[ $mode_skip != *"5"* ]]&&show_route $2
 [[ $mode_skip != *"6"* && $2 -eq 4 ]]&&show_speedtest
 [[ $mode_skip != *"7"* ]]&&show_iperf
+[[ $mode_skip != *"8"* ]]&&show_webdelay $2
 show_tail)
 [[ mode_json -eq 1 || mode_output -eq 1 || mode_privacy -eq 0 ]]&&save_json $2
 : # [[ mode_privacy -eq 0 ]]&&report_link=$(curl -$2 -s -X POST https://upload.check.place -d "type=net" --data-urlencode "json=$netdata" --data-urlencode "content=$net_report")

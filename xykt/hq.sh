@@ -1,4 +1,14 @@
 #!/bin/bash
+# ==============================================================================
+# Project:   HardwareQuality (https://github.com/xykt/HardwareQuality)
+# Copyright: (C) 2025-2026 xykt (https://github.com/xykt)
+# License:   XYKT Network Copyleft and Sponsorship Preservation License v1.0
+#            (XYCS-1.0) - See LICENSE file in the project root for full terms.
+# MANDATORY NOTICE:
+# Any redistribution or derivative work MUST remain licensed under XYCS-1.0,
+# strictly preserve all latest sponsor ANSI displays (content, styling, timing,
+# and dimensions) verbatim, and display the Original Project URL in all reports.
+# ==============================================================================
 script_version="v1.0.0"
 check_bash(){
 current_bash_version=$(bash --version|head -n 1|awk -F ' ' '{for (i=1; i<=NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) {print $i; exit}}'|cut -d . -f 1)
@@ -1277,7 +1287,7 @@ done < <(sensors 2>/dev/null|awk '
                     /Core [0-9]+:|Package id/ {
                         if (match($0, /\+[0-9.]+°C/)) {
                             t=$0
-                            sub(/.*\+/,"",t)
+                            sub(/^[^+]*\+/,"",t)
                             sub(/°C.*/,"",t)
                             print int(t)
                         }
