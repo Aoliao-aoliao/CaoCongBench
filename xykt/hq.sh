@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 # Project:   HardwareQuality (https://github.com/xykt/HardwareQuality)
-# Copyright: (C) 2025-2026 xykt (https://github.com/xykt)
+# Copyright: (C) 2025-2027 xykt (https://github.com/xykt)
 # License:   XYKT Network Copyleft and Sponsorship Preservation License v1.0
 #            (XYCS-1.0) - See LICENSE file in the project root for full terms.
 # MANDATORY NOTICE:
@@ -491,7 +491,7 @@ smark[ldisk]=5
 stail[stoday]="今日硬件检测量："
 stail[stotal]="；总检测量："
 stail[thanks]="。感谢使用xy系列脚本！"
-stail[link]="$Font_I报告链接：$Font_U"
+stail[link]="${Font_I}报告链接：$Font_U"
 ;;
 *)echo -ne "ERROR: Language not supported!"
 esac
@@ -3934,7 +3934,7 @@ SSD)((t>65))&&tc="$Font_Red"
 NVMe)((t>75))&&tc="$Font_Red"
 ((t>=60&&t<=75))&&tc="$Font_Yellow"
 esac
-smartline[$i]+="$tc$t℃ $Font_Black "
+smartline[$i]+="$tc${t}℃ $Font_Black "
 smartlen[$i]=$((smartlen[$i]-12))
 fi
 if [[ ${diskinfo[disk$i.type]} == "HDD" ]];then
@@ -3942,9 +3942,9 @@ for id in 1 5 187 196 197 198;do
 v="${diskinfo[disk$i.smart_$id]}"
 [[ -z $v ]]&&continue
 if [[ $v == "0" ]];then
-smartline[$i]+="$Font_Green✔$(printf "%02X" "$id")$Font_Black "
+smartline[$i]+="${Font_Green}✔$(printf "%02X" "$id")$Font_Black "
 else
-smartline[$i]+="$Font_Red✘$(printf "%02X" "$id")$Font_Black "
+smartline[$i]+="${Font_Red}✘$(printf "%02X" "$id")$Font_Black "
 fi
 smartlen[$i]=$((smartlen[$i]-12))
 done
